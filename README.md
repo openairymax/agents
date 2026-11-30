@@ -9,7 +9,7 @@ Rust 实现位于 `airymax_agents_rs/`（当前为 `coding` 角色）。
 
 - **契约驱动**：每个 Agent 遵循 [`shared/contracts/agent.schema.json`](shared/contracts/agent.schema.json) 契约规范 v1.0.0（schema_version / agent_id / role / capabilities / models / required_permissions / cost_profile / trust_metrics），`contract.json` 是 Agent 与运行时之间的唯一可信接口
 - **零样板**：`AirymaxAgent` 基类通过 `__module__` 自动定位子类源文件目录，自动装配契约与提示词，子类只需声明 `ROLE`
-- **可独立运行**：无 `OPENAI_API_KEY` 时自动启用 `MockLLMClient`（确定性响应），便于 CI 与本地开发；配置 `OPENAI_API_KEY`（及可选 `OPENAI_BASE_URL`）后切换真实 LLM
+- **可独立运行**：无任何厂商 key 时默认显式失败（`LLMConfigError`），不再静默回落；离线/CI 需显式设置 `AIRY_ALLOW_MOCK_LLM=1` 才启用 `MockLLMClient`（确定性响应，响应带 `mock` 标记）；配置 `OPENAI_API_KEY`（及可选 `OPENAI_BASE_URL`）后切换真实 LLM
 - **分层清晰**：本包依赖同仓 `orchestration/`（LLMAgent、LLMClient 与 AgentContext 等核心抽象），不耦合 `manager` / `skills` / 运行时基础设施
 
 ## 包含的 Agent

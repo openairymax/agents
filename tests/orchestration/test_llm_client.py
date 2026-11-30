@@ -7,7 +7,8 @@
   - ``resolve_base_url``      : model.yaml 条目端点（跟随 model）> 环境变量兜底
   - ``_resolve_api_key``      : OPENAI_API_KEY → DEEPSEEK_API_KEY → ANTHROPIC_API_KEY
   - ``_resolve_max_tokens``   : 显式参数 → AIRY_LLM_MAX_TOKENS → 不发送
-  - ``make_llm_client``       : 任一兼容 key 存在即真实客户端，否则 mock
+  - ``make_llm_client``       : 任一兼容 key 存在即真实客户端；否则抛
+    ``LLMConfigError``，仅显式 ``AIRY_ALLOW_MOCK_LLM=1`` 才回落 mock
 
 与 ecosystem/manager/model/model.yaml 的 models 表字段保持一致。
 """
@@ -25,6 +26,7 @@ import pytest
 import orchestration.core.llm_cfg as llm_cfg
 from orchestration.core.llm import (
     LLMClient,
+    LLMConfigError,
     MockLLMClient,
     _resolve_api_key,
     _resolve_max_tokens,
@@ -37,7 +39,7 @@ from orchestration.core.llm import (
 _LLM_ENV_VARS = (
     "AIRY_HOME", "AIRY_MODEL_CONFIG", "AIRYMAXHUB_ROOT",
     "AIRY_LLM_PROVIDER", "AIRY_LLM_BASE_URL", "OPENAI_BASE_URL",
-    "AIRY_AGENT_MODEL", "OPENAI_MODEL",
+    "AIRY_AGENT_MODEL", "OPENAI_MODEL", "AIRY_ALLOW_MOCK_LLM",
     "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY",
     "MODEL_1_API_KEY", "MODEL_2_API_KEY",
 )
@@ -151,12 +153,22 @@ class TestResolveBaseUrl:
 
 
 class TestMakeLLMClient:
-    """环境感知工厂：任一兼容 key → 真实客户端，否则 mock。"""
+    """环境感知工厂：任一兼容 key → 真实客户端；缺 key 默认抛错，
+    仅显式 AIRY_ALLOW_MOCK_LLM=1 才回落 mock。"""
 
     def test_force_mock_always_mock(self, monkeypatch):
         monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
+        monkeypatch.setenv("AIRY_ALLOW_MOCK_LLM", "1")
         client = make_llm_client(force_mock=True)
         assert isinstance(client, MockLLMClient)
+        reply = asyncio.run(client.chat([{"role": "user", "content": "hi"}]))
+        assert reply["mock"] is True
+
+    def test_force_mock_requires_explicit_env(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
+        monkeypatch.delenv("AIRY_ALLOW_MOCK_LLM", raising=False)
+        with pytest.raises(LLMConfigError):
+            make_llm_client(force_mock=True)
 
     def test_real_client_with_openai_key(self, monkeypatch):
         monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
@@ -192,10 +204,23 @@ class TestMakeLLMClient:
         assert client.api_key == ""
 
     def test_mock_when_no_key_and_no_local(self, monkeypatch):
-        """无 key 且表中无本地条目时才回落 mock。"""
+        """无 key 且表中无本地条目时，仅在显式允许时才回落 mock。"""
         _disable_model_yaml(monkeypatch)
+        monkeypatch.setenv("AIRY_ALLOW_MOCK_LLM", "1")
         client = make_llm_client()
         assert isinstance(client, MockLLMClient)
+        reply = asyncio.run(client.chat([{"role": "user", "content": "hi"}]))
+        assert reply["mock"] is True
+
+    def test_error_when_no_key_and_no_local(self, monkeypatch):
+        """默认缺 key 必须显式失败，并带上缺失的环境变量名。"""
+        _disable_model_yaml(monkeypatch)
+        monkeypatch.delenv("AIRY_ALLOW_MOCK_LLM", raising=False)
+        with pytest.raises(LLMConfigError) as excinfo:
+            make_llm_client()
+        assert excinfo.value.missing_env in (
+            "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY",
+        )
 
     def test_env_does_not_shadow_model_yaml(self, monkeypatch):
         """R3 回归：残留 AIRY_AGENT_MODEL 不遮蔽 model.yaml 默认模型，

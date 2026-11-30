@@ -17,6 +17,7 @@ Example:
     async def main():
         registry = AgentRegistry()
         scheduler = TaskScheduler()
+        # 需已配置 key / 本地模型；离线验证请设置 AIRY_ALLOW_MOCK_LLM=1
         llm = make_llm_client()
         print(registry, scheduler, llm)
         await asyncio.sleep(0)
@@ -56,6 +57,7 @@ from .core import (
     MemoryStorage,
     SQLiteStorage,
     LLMClient,
+    LLMConfigError,
     MockLLMClient,
     make_llm_client,
 )
@@ -102,6 +104,7 @@ __all__ = [
     "SQLiteStorage",
     # Core - LLM
     "LLMClient",
+    "LLMConfigError",
     "MockLLMClient",
     "make_llm_client",
 ]

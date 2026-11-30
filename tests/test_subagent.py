@@ -62,10 +62,12 @@ def _offline(monkeypatch, tmp_path):
 
     不设厂商时工厂会回落到 model.yaml 的本地条目（127.0.0.1:11435），
     干净的 CI 上没有该进程，子代理会连不上。钉住一个云端厂商并清掉
-    它的 key，才是文档化的离线路径：无 key → MockLLMClient。
+    它的 key，再显式设置 AIRY_ALLOW_MOCK_LLM=1，才是文档化的离线路径：
+    无 key 时默认抛 LLMConfigError，仅显式允许才回落 MockLLMClient。
     """
     monkeypatch.setenv("AIRY_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("AIRY_LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("AIRY_ALLOW_MOCK_LLM", "1")
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("AIRY_SUBAGENT_DEPTH", raising=False)
 

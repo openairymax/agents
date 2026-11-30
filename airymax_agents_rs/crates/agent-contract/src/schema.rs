@@ -206,7 +206,7 @@ mod tests {
             "schema_version": "1.0.0",
             "agent_id": "product_manager_v1",
             "agent_name": "Product Manager Agent",
-            "version": "1.0.0",
+            "version": "0.1.1",
             "role": "product_manager",
             "description": "PRD",
             "capabilities": [{"name": "prd_generation"}],

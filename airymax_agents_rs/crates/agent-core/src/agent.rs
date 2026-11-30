@@ -18,7 +18,7 @@ pub struct AgentIdentity {
     pub agent_id: String,
     /// 角色（如 `architect`）
     pub role: String,
-    /// 契约版本（如 `1.0.0`）
+    /// 契约版本（如 `0.1.1`）
     pub version: String,
 }
 
@@ -118,7 +118,7 @@ mod tests {
         let id = AgentIdentity {
             agent_id: "architect_v1".to_string(),
             role: "architect".to_string(),
-            version: "1.0.0".to_string(),
+            version: "0.1.1".to_string(),
         };
         let s = serde_json::to_string(&id).unwrap();
         let v: AgentIdentity = serde_json::from_str(&s).unwrap();

@@ -82,10 +82,11 @@ class AirymaxAgent(LLMAgent):
 
     agentrt 系统调用代理（``syscall_proxy``）是可选的：
 
-      - ``None``（默认）：纯 Python LLM 模式，MockLLMClient 可跑、无 agentrt
-        依赖。此时不注册任何工具（能力清单与实际可执行集合一致），系统提示
-        词追加显式降级说明，``self.degraded`` 记录 ``"syscall_proxy"``，
-        由 runner 的 ready 帧上报给 agent_d。
+      - ``None``（默认）：纯 Python LLM 模式，设置 ``AIRY_ALLOW_MOCK_LLM=1``
+        时 MockLLMClient 可跑、无 agentrt 依赖；未配置任何 key 且未显式允许
+        Mock 时抛 ``LLMConfigError``。此时不注册任何工具（能力清单与实际可执行
+        集合一致），系统提示词追加显式降级说明，``self.degraded`` 记录
+        ``"syscall_proxy"``，由 runner 的 ready 帧上报给 agent_d。
       - ``SyscallProxy(...)``：execute() 在 LLM 推理前后将输入上下文与
         最终结果写入 mem_d 守护进程持久化，便于跨会话/跨 Agent 检索。
         持久化失败不阻断 LLM 推理（仅记录 warning），保证业务可用性。

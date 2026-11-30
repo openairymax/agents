@@ -14,7 +14,8 @@
 
 对比前提（公平性）：
   - 同一角色 ``coding``、同一契约/提示词风格（Python 与 Rust 侧对称）
-  - 双端均使用 MockLLMClient（无 OPENAI_API_KEY 时），LLM 侧开销一致
+  - 双端均使用 MockLLMClient（agent_d 及其子进程需显式设置
+    AIRY_ALLOW_MOCK_LLM=1；未配置 key 时默认抛 LLMConfigError），LLM 侧开销一致
   - 差异即框架开销：进程启动、解释器/运行时、JSON 序列化、协议往返
 
 前置条件（环境）：

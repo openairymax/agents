@@ -39,7 +39,7 @@ from .storage import (
     MemoryStorage,
     SQLiteStorage,
 )
-from .llm import LLMClient, MockLLMClient, make_llm_client
+from .llm import LLMClient, LLMConfigError, MockLLMClient, make_llm_client
 
 __all__ = [
     # Agent
@@ -75,6 +75,7 @@ __all__ = [
     "SQLiteStorage",
     # LLM
     "LLMClient",
+    "LLMConfigError",
     "MockLLMClient",
     "make_llm_client",
 ]

@@ -5,8 +5,10 @@ OpenAI Chat Completions 兼容协议 (https://platform.openai.com/docs/api-refer
 与 ``core/agent.py`` / ``core/tool.py`` 并列，作为 Agent 执行体的 LLM 调用基础设施。
 
 - :class:`LLMClient`     — 真实异步客户端 (aiohttp)，支持 function calling
-- :class:`MockLLMClient`  — 离线确定性 mock，无需 API key 即可跑通
-- :func:`make_llm_client` — 环境感知工厂
+- :class:`MockLLMClient`  — 离线确定性 mock，仅在显式设置
+  ``AIRY_ALLOW_MOCK_LLM=1`` 时可用，且每次响应带 ``mock`` 标记
+- :func:`make_llm_client` — 环境感知工厂；缺 key 时默认抛
+  :class:`LLMConfigError`，不再静默回落模板文本
 
 统一客户端设计（对齐 LiteLLM / Claude Code / AtomCode 的 OpenAI 兼容模式）：
 - 单一协议：所有厂商一律走 OpenAI Chat Completions 格式
@@ -24,6 +26,7 @@ import asyncio
 import json
 import os
 import sys
+import uuid
 from typing import Any, Dict, List, Optional
 
 from .llm_cfg import (
@@ -49,6 +52,27 @@ from .llm_cfg import (
     resolve_provider,
     resolve_sampling,
 )
+
+
+class LLMConfigError(RuntimeError):
+    """LLM 配置缺失（如 API key）时抛出的可识别错误。
+
+    默认行为是显式失败，避免无 key 时静默回落到模板文本。``missing_env``
+    记录缺失的环境变量名，便于调用方/CLI 给出可操作提示。
+    """
+
+    def __init__(self, message: str, missing_env: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.missing_env = missing_env
+
+
+#: 显式允许 MockLLMClient 的环境变量开关（取值为 ``1``）。
+ALLOW_MOCK_ENV = "AIRY_ALLOW_MOCK_LLM"
+
+
+def _mock_allowed() -> bool:
+    """是否显式允许使用 MockLLMClient（默认禁止）。"""
+    return os.environ.get(ALLOW_MOCK_ENV, "").strip() == "1"
 
 
 def _build_local(entry: Dict[str, str]) -> "LLMClient":
@@ -296,7 +320,8 @@ class MockLLMClient:
                 "completion_tokens": len(content) // 3,
                 "total_tokens": 50 + len(content) // 3,
             },
-            "model": model,
+            "model": f"mock/{model}",
+            "mock": True,
         }
 
     @staticmethod
@@ -320,7 +345,8 @@ class MockLLMClient:
                 }
             ],
             "usage": {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50},
-            "model": model,
+            "model": f"mock/{model}",
+            "mock": True,
         }
 
 
@@ -333,13 +359,16 @@ def make_llm_client(
 ) -> Any:
     """环境感知工厂。
 
-    - ``force_mock=True``                  → 始终返回 MockLLMClient
+    - ``force_mock=True``                  → 返回 MockLLMClient，但必须显式
+      设置 ``AIRY_ALLOW_MOCK_LLM=1``，否则抛 :class:`LLMConfigError`
     - ``provider``                         → 指定厂商（deepseek/glm/qwen/moonshot/
       siliconflow/spark/minimax/openai/ollama/自定义名）；未指定时按
       ``$AIRY_LLM_PROVIDER`` > 探测（首个有 key 者）> deepseek
     - ``base_url`` / ``api_key``           → 显式覆盖（任选其一，其余自动解析）
     - 任一 OpenAI 兼容 key 存在            → LLMClient (真实)
-    - 否则                                  → MockLLMClient (离线)
+    - 否则                                  → 抛 :class:`LLMConfigError`，并在
+      消息中给出缺失的 key 环境变量名；仅当 ``AIRY_ALLOW_MOCK_LLM=1`` 时
+      才回落 MockLLMClient（响应含 ``mock: true`` 标记）
 
     真实模式下解析统一走 model.yaml SSoT 单一入口：
     - ``model``   ：``default_model`` 显式参数 > model.yaml 顶层
@@ -356,6 +385,11 @@ def make_llm_client(
     _load_secrets_env()
 
     if force_mock:
+        if not _mock_allowed():
+            raise LLMConfigError(
+                "force_mock=True 需要显式设置 "
+                f"{ALLOW_MOCK_ENV}=1；否则请提供 API key 使用真实客户端。"
+            )
         return MockLLMClient(default_model=default_model or "mock-model")
 
     # 显式厂商（参数或环境变量）决定端点归属：此时不得把请求改投本机
@@ -390,23 +424,34 @@ def make_llm_client(
         return LLMClient(default_model=model, base_url=resolved_url,
                          api_key="", local=True)
 
-    # 无 key：mock，但打印一次提示 (仅首次)。
+    # 无 key：默认显式失败，禁止静默回落模板文本。
+    # 仅当显式设置 AIRY_ALLOW_MOCK_LLM=1 时才允许 Mock（并在响应中带标记）。
     # 输出到 stderr：避免污染 agent_d 子进程的 stdout 行分隔 JSON 协议。
-    if not getattr(make_llm_client, "_warned", False):
-        print(
-            "[orchestration] 未检测到任何 OpenAI 兼容厂商的 API key"
-            "（deepseek/glm/qwen/moonshot/openai/...）→ 使用 MockLLMClient。"
-            "请将 key 写入 $AIRY_HOME/config/secrets.env（模板见"
-            " devtools/scripts/ops/templates/secrets.env.example）。",
-            file=sys.stderr,
-        )
-        make_llm_client._warned = True  # type: ignore[attr-defined]
-    return MockLLMClient(default_model=default_model)
+    key_env = provider_key_env(provider) or "OPENAI_API_KEY"
+    if _mock_allowed():
+        if not getattr(make_llm_client, "_warned", False):
+            print(
+                f"[orchestration] 警告：{ALLOW_MOCK_ENV}=1，"
+                "使用 MockLLMClient（模板文本，仅供离线验证，不可用于生产）。",
+                file=sys.stderr,
+            )
+            make_llm_client._warned = True  # type: ignore[attr-defined]
+        return MockLLMClient(default_model=default_model or "mock-model")
+
+    raise LLMConfigError(
+        f"未配置 LLM API key（缺少环境变量 {key_env}）。"
+        "请将 key 写入 $AIRY_HOME/config/secrets.env（模板见"
+        " devtools/scripts/ops/templates/secrets.env.example）；"
+        f"如需离线 mock，请显式设置 {ALLOW_MOCK_ENV}=1。",
+        missing_env=key_env,
+    )
 
 
 __all__ = [
     "LLMClient",
     "MockLLMClient",
+    "LLMConfigError",
+    "ALLOW_MOCK_ENV",
     "make_llm_client",
     "resolve_default_model",
     "resolve_base_url",
