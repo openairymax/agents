@@ -42,6 +42,7 @@ _LLM_ENV_VARS = (
     "AIRY_AGENT_MODEL", "OPENAI_MODEL", "AIRY_ALLOW_MOCK_LLM",
     "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY",
     "MODEL_1_API_KEY", "MODEL_2_API_KEY",
+    "AIRY_LLM_ALLOW_DIRECT", "AIRY_LLM_SOCK", "AIRY_RUNTIME_DIR",
 )
 
 
@@ -341,6 +342,8 @@ class TestChatPayload:
     """chat() 请求 payload：max_tokens 按解析结果发送/省略。"""
 
     def _run_chat(self, monkeypatch, captured, **kwargs):
+        # O-9：默认经 llm_d 网关；本用例验证直连 payload，需显式放行直连。
+        monkeypatch.setenv("AIRY_LLM_ALLOW_DIRECT", "1")
         monkeypatch.setitem(sys.modules, "aiohttp", _make_fake_aiohttp(captured))
         client = LLMClient(api_key="k", base_url="https://llm.example/v1")
         return asyncio.run(

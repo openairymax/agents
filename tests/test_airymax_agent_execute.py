@@ -357,7 +357,7 @@ async def test_builtin_tool_dispatcher_calls_tool_execute(
 
 
 def test_canonical_role_local_fallback():
-    """本地回退路径：具体角色恒等、别名归一化、未知兜底。"""
+    """本地路径：具体角色恒等、别名归一化、未知角色显式报错。"""
     from airymax_agents import runner
 
     assert runner._canonical_role("coding") == "coding"
@@ -366,7 +366,8 @@ def test_canonical_role_local_fallback():
     assert runner._canonical_role("executor") == "devops"
     assert runner._canonical_role("retriever") == "architect"
     assert runner._canonical_role("summarizer") == "product_manager"
-    assert runner._canonical_role("no-such-role") == "coding"
+    with pytest.raises(ValueError, match="unknown agent role"):
+        runner._canonical_role("no-such-role")
 
 
 def test_apply_role_tool_limits_normalizes_alias():

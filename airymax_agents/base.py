@@ -422,7 +422,7 @@ class AirymaxAgent(LLMAgent):
             self._end_subagent_scope()
 
     async def _persist_input(self, input_data: Any, context: Any) -> None:
-        """将输入上下文持久化到 agentrt mem_d（best-effort）。"""
+        """将输入上下文持久化到 agentrt mem_d；失败上抛，不再静默降级。"""
         try:
             payload = {
                 "phase": "input",
@@ -445,13 +445,14 @@ class AirymaxAgent(LLMAgent):
                 self.agent_id, record_id,
             )
         except Exception as e:
-            logger.warning(
-                "AirymaxAgent[%s] input persistence failed (non-fatal): %s",
+            logger.error(
+                "AirymaxAgent[%s] input persistence failed: %s",
                 self.agent_id, e,
             )
+            raise
 
     async def _persist_result(self, result: Any, context: Any) -> None:
-        """将最终结果持久化到 agentrt mem_d（best-effort）。"""
+        """将最终结果持久化到 agentrt mem_d；失败上抛，不再静默降级。"""
         try:
             payload = {
                 "phase": "output",
@@ -477,10 +478,11 @@ class AirymaxAgent(LLMAgent):
                 self.agent_id, record_id,
             )
         except Exception as e:
-            logger.warning(
-                "AirymaxAgent[%s] output persistence failed (non-fatal): %s",
+            logger.error(
+                "AirymaxAgent[%s] output persistence failed: %s",
                 self.agent_id, e,
             )
+            raise
 
     # ── 内部工具 ──────────────────────────────────────────
 

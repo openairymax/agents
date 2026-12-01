@@ -4,7 +4,8 @@ OpenAI Chat Completions 兼容协议 (https://platform.openai.com/docs/api-refer
 
 与 ``core/agent.py`` / ``core/tool.py`` 并列，作为 Agent 执行体的 LLM 调用基础设施。
 
-- :class:`LLMClient`     — 真实异步客户端 (aiohttp)，支持 function calling
+- :class:`LLMClient`     — 真实异步客户端；默认经 agentrt/llm_d 网关
+  （JSON-RPC ``complete``），仅在 ``AIRY_LLM_ALLOW_DIRECT=1`` 时用 aiohttp 直连
 - :class:`MockLLMClient`  — 离线确定性 mock，仅在显式设置
   ``AIRY_ALLOW_MOCK_LLM=1`` 时可用，且每次响应带 ``mock`` 标记
 - :func:`make_llm_client` — 环境感知工厂；缺 key 时默认抛
@@ -25,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 import sys
 import uuid
 from typing import Any, Dict, List, Optional
@@ -73,6 +75,79 @@ ALLOW_MOCK_ENV = "AIRY_ALLOW_MOCK_LLM"
 def _mock_allowed() -> bool:
     """是否显式允许使用 MockLLMClient（默认禁止）。"""
     return os.environ.get(ALLOW_MOCK_ENV, "").strip() == "1"
+
+
+#: 默认必须经 agentrt/llm_d 网关（JSON-RPC over Unix socket）；该开关
+#: 取值为 ``1`` 时才允许 aiohttp 直连模型端点（测试/无守护进程场景）。
+ALLOW_DIRECT_ENV = "AIRY_LLM_ALLOW_DIRECT"
+
+#: 显式指定 llm_d socket 路径；缺省按 AIRY_RUNTIME_DIR > AIRY_HOME/run 推导。
+LLM_SOCK_ENV = "AIRY_LLM_SOCK"
+
+
+def _direct_allowed() -> bool:
+    """是否显式允许绕过 llm_d 网关直连模型端点（默认否）。"""
+    return os.environ.get(ALLOW_DIRECT_ENV, "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _resolve_llm_sock() -> str:
+    """解析 llm_d 的 Unix socket 路径（与 daemon 的 run/llm.sock 约定一致）。"""
+    explicit = os.environ.get(LLM_SOCK_ENV, "").strip()
+    if explicit:
+        return explicit
+    runtime = os.environ.get("AIRY_RUNTIME_DIR", "").strip()
+    if runtime:
+        return os.path.join(runtime, "llm.sock")
+    home = os.environ.get("AIRY_HOME", "").strip()
+    if home:
+        return os.path.join(home, "run", "llm.sock")
+    return os.path.join(os.path.expanduser("~/.airymaxrt"), "run", "llm.sock")
+
+
+def _gateway_complete(
+    payload: Dict[str, Any], sock_path: str, timeout: float
+) -> Dict[str, Any]:
+    """经 llm_d 的 JSON-RPC ``complete`` 方法完成一次对话（阻塞，供线程池调用）。
+
+    连接失败/超时/网关错误均抛 :class:`RuntimeError`，绝不静默回落直连。
+    """
+    request = {"jsonrpc": "2.0", "method": "complete", "params": payload, "id": 1}
+    data = json.dumps(request, ensure_ascii=False).encode("utf-8")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        try:
+            sock.connect(sock_path)
+        except OSError as exc:
+            raise RuntimeError(
+                f"无法连接 llm_d 网关 {sock_path}: {exc}；"
+                f"如确需绕过网关直连模型，请显式设置 {ALLOW_DIRECT_ENV}=1"
+            ) from exc
+        sock.sendall(data)
+        chunks: List[bytes] = []
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            try:
+                json.loads(b"".join(chunks).decode("utf-8"))
+                break
+            except json.JSONDecodeError:
+                continue
+    if not chunks:
+        raise RuntimeError(f"llm_d 网关未返回响应（{sock_path}）")
+    response = json.loads(b"".join(chunks).decode("utf-8"))
+    if response.get("error") is not None:
+        raise RuntimeError(f"llm_d 网关返回错误：{response['error']}")
+    result = response.get("result")
+    if not isinstance(result, dict):
+        raise RuntimeError(f"llm_d 网关响应缺少 result 对象：{response!r}")
+    return result
 
 
 def _build_local(entry: Dict[str, str]) -> "LLMClient":
@@ -171,6 +246,13 @@ class LLMClient:
         headers = {"Content-Type": "application/json"}
         if not self.local:
             headers["Authorization"] = f"Bearer {self.api_key}"
+
+        # O-9：默认经 agentrt/llm_d 网关（JSON-RPC complete）调用，禁止绕过
+        # 网关直连模型；仅当显式设置 AIRY_LLM_ALLOW_DIRECT=1 时才走下方直连路径。
+        if not _direct_allowed():
+            return await asyncio.to_thread(
+                _gateway_complete, payload, _resolve_llm_sock(), self.timeout
+            )
 
         # aiohttp 懒导入：mock 模式或未装 aiohttp 时也能 import 本模块
         try:

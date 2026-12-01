@@ -130,10 +130,9 @@ def _load_role_vocab(syscall_proxy: Optional[Any]) -> None:
 
 
 def _canonical_role(role: str) -> str:
-    """角色归一化（驱动语义）：别名 → 具体执行体，未登记 → 兜底并留痕。
+    """角色归一化：别名 → 具体执行体；未登记角色显式报错。
 
-    与 ``get_agent`` 的严格解析分工明确：这里保证计划节点总能被驱动；
-    真正构造执行体时不再二次兜底，避免把未知角色悄悄当成 coding 跑。
+    未知角色不再静默兜底为 coding，避免把错误配置当成 coding 执行。
     """
     if _ROLE_VOCAB:
         for entry in _ROLE_VOCAB.get("aliases", []):
@@ -141,17 +140,14 @@ def _canonical_role(role: str) -> str:
                 return entry["role"]
         if role in _ROLE_VOCAB.get("roles", []):
             return role
-        fallback = _ROLE_VOCAB.get("fallback", "coding")
-        logger.warning("unknown agent role %r, driven as %r", role, fallback)
-        return fallback
-    from airymax_agents import ROLE_ALIASES, ROLE_FALLBACK, AGENT_REGISTRY
+        raise ValueError(f"unknown agent role: {role!r}")
+    from airymax_agents import ROLE_ALIASES, AGENT_REGISTRY
 
     if role in AGENT_REGISTRY:
         return role
     if role in ROLE_ALIASES:
         return ROLE_ALIASES[role]
-    logger.warning("unknown agent role %r, driven as %r", role, ROLE_FALLBACK)
-    return ROLE_FALLBACK
+    raise ValueError(f"unknown agent role: {role!r}")
 
 
 def _readonly_roles() -> frozenset:
