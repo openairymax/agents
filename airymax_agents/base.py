@@ -387,9 +387,9 @@ class AirymaxAgent(LLMAgent):
     async def execute(self, input_data: Any, context: Any) -> Any:
         """执行任务：在 LLM 推理前后可选持久化到 agentrt mem_d。
 
-        持久化采用 best-effort 策略：失败仅记录日志，不阻断 LLM 推理。
-        这样即便 mem_d 不可达（如 daemon 未启动、socket 错误），
-        Agent 仍能完成核心推理任务。
+        持久化采用 fail-closed 策略：写入失败即任务失败并上抛，
+        由调用方显式处理。mem_d 不可达（守护进程未启动、socket
+        错误）属于运行环境故障，不能静默降级为无记忆执行。
 
         参数:
             input_data: 任务输入（任意可 stringify 对象）

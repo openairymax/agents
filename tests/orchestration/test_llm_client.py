@@ -189,17 +189,21 @@ class TestMakeLLMClient:
     def test_local_direct_when_no_key(self, monkeypatch):
         """纯净离线环境：表内声明本地运行时即免 key 直连（不得回落 mock）。"""
         _clear_llm_env(monkeypatch)
+        entry = llm_cfg._local_pick("", None)
+        assert entry, "model.yaml 缺少本地模型条目"
         client = make_llm_client()
         assert isinstance(client, LLMClient)
         assert client.local is True
         assert client.api_key == ""
-        assert client.base_url == "http://127.0.0.1:11435/v1"
+        assert client.base_url == entry["base_url"]
 
     def test_local_entry_wins_over_cloud_key(self, monkeypatch):
         """模型条目为本地时，云端 key 不得被发往本机端点。"""
         _clear_llm_env(monkeypatch)
+        entry = llm_cfg._local_pick("", None)
+        assert entry, "model.yaml 缺少本地模型条目"
         monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-key")
-        client = make_llm_client(default_model="qwen3-0.6b-q8_0")
+        client = make_llm_client(default_model=entry["model_id"])
         assert isinstance(client, LLMClient)
         assert client.local is True
         assert client.api_key == ""

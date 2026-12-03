@@ -200,9 +200,13 @@ def _build_syscall_proxy() -> Tuple[Optional[Any], str]:
     try:
         from agentrt.syscall import SyscallProxy
 
-        return SyscallProxy(backend="ipc"), ""
+        proxy = SyscallProxy(backend="ipc")
+        # 构造不建立连接（IPC 后端懒连接）：先做一次只读探测，
+        # 确认 mem_d 可达，避免首个 memory_write 才暴露缺守护进程。
+        proxy.memory_search("airymax-probe", 1)
+        return proxy, ""
     except Exception as e:
-        logger.error("SyscallProxy init failed (degraded, no tools): %s", e)
+        logger.error("SyscallProxy unavailable (degraded, no memory/tools): %s", e)
         # ready 帧受 agent_d 的定长读缓冲约束，超长会被截断成非法 JSON；
         # 这里截到 120 字符，完整堆栈仍在 stderr 日志里。
         return None, str(e)[:120]

@@ -3,20 +3,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 
 # -*- coding: utf-8 -*-
-"""``AirymaxAgent.execute`` best-effort 持久化行为测试套件。
+"""``AirymaxAgent.execute`` fail-closed 持久化行为测试套件。
 
 覆盖 ``airymax_agents/base.py`` 中：
 - ``execute()`` 在 ``syscall_proxy`` 非 None 时调用 ``_persist_input`` /
   ``_persist_result``；为 None 时跳过
 - ``_persist_input`` / ``_persist_result`` 调用 ``syscall_proxy.memory_write``，
   传入 JSON payload + metadata
-- 持久化失败仅 warning 不抛（best-effort），LLM 推理不受阻断
+- 持久化失败即任务失败（fail-closed），异常上抛不静默降级
 - metadata 含 agent_id / task_id / role / phase 字段
 - 契约与系统提示词从子类目录自动加载
 - ``get_agent`` 工厂与 ``AGENT_REGISTRY`` 行为
 
 对齐 ``airymax-agent-standard.md`` §5.2
-持久化协议与 §10 验证清单 "AirymaxAgent.execute 持久化 best-effort 行为有测试覆盖"。
+持久化协议与 §10 验证清单 "AirymaxAgent.execute 持久化行为有测试覆盖"。
 """
 
 import json
@@ -130,42 +130,42 @@ async def test_persist_result_calls_memory_write(
     assert payload["output"] == "done"
 
 
-# ── best-effort：持久化失败不抛 ─────────────────────────
+# ── fail-closed：持久化失败上抛 ─────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_persist_input_failure_does_not_raise(mock_llm, agent_context):
-    """memory_write 抛异常时，_persist_input 仅 warning，不向上抛。"""
+async def test_persist_input_failure_raises(mock_llm, agent_context):
+    """memory_write 抛异常时，_persist_input 上抛，不静默降级。"""
     proxy = MagicMock()
     proxy.memory_write.side_effect = Exception("daemon unreachable")
     agent = ProductManagerAgent(llm=mock_llm, syscall_proxy=proxy)
-    # 不应抛出任何异常
-    await agent._persist_input("input", agent_context)
+    with pytest.raises(Exception, match="daemon unreachable"):
+        await agent._persist_input("input", agent_context)
     assert proxy.memory_write.call_count == 1
 
 
 @pytest.mark.asyncio
-async def test_persist_result_failure_does_not_raise(mock_llm, agent_context):
-    """memory_write 抛异常时，_persist_result 仅 warning，不向上抛。"""
+async def test_persist_result_failure_raises(mock_llm, agent_context):
+    """memory_write 抛异常时，_persist_result 上抛，不静默降级。"""
     proxy = MagicMock()
     proxy.memory_write.side_effect = Exception("daemon unreachable")
     agent = ProductManagerAgent(llm=mock_llm, syscall_proxy=proxy)
     result = TaskResult(success=True, output="ok")
-    await agent._persist_result(result, agent_context)
+    with pytest.raises(Exception, match="daemon unreachable"):
+        await agent._persist_result(result, agent_context)
     assert proxy.memory_write.call_count == 1
 
 
 @pytest.mark.asyncio
-async def test_execute_continues_on_persistence_failure(mock_llm, agent_context):
-    """持久化失败时，execute() 仍完成 LLM 推理并返回结果。"""
+async def test_execute_fails_on_persistence_failure(mock_llm, agent_context):
+    """持久化失败时，execute() 以异常终止本次任务（fail-closed）。"""
     proxy = MagicMock()
     proxy.memory_write.side_effect = Exception("daemon down")
     agent = ProductManagerAgent(llm=mock_llm, syscall_proxy=proxy)
     expected = TaskResult(success=True, output="llm-result-text")
     with _MockParentExecute(result=expected):
-        result = await agent.execute("input", agent_context)
-    assert result.success is True
-    assert result.output == "llm-result-text"
+        with pytest.raises(Exception, match="daemon down"):
+            await agent.execute("input", agent_context)
     # 持久化至少被尝试过（input 阶段）
     assert proxy.memory_write.call_count >= 1
 
