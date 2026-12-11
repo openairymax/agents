@@ -46,6 +46,7 @@ from ..core.agent import (
     TaskResult,
 )
 from ..core.cap_schema import check_input, load_caps
+from ..core.ctx_budget import prompt_budget, trim_messages
 from ..core.llm import LLMClient, MockLLMClient, make_llm_client
 from ..core.llm_cfg import model_tool_rounds
 from ..core.project_context import inject_project_context
@@ -367,6 +368,9 @@ class LLMAgent(Agent):
         rounds = 0
         model = self._select_model(input_data, context)
         max_rounds = _rounds_limit(model)
+        # 提示预算随模型固定（context_window 策略 → 输入 token 上限），
+        # 每轮请求前按预算丢弃最旧历史，避免多轮工具回路把窗口挤爆。
+        budget = prompt_budget(model)
         fail_limit = _tool_fail_limit()
         consecutive_failures = 0
         # 最近 K 个失败原因（K = fail_limit），熔断时一并回报，
@@ -397,6 +401,7 @@ class LLMAgent(Agent):
             # 同口径——rounds 从 0 起算，`< max_rounds` 才是 max_rounds 轮；
             # 此前 `<=` 多跑一轮（32 轮预算实跑 33 轮）。
             while rounds < max_rounds:
+                messages = trim_messages(messages, budget)
                 resp = await self.llm.chat(
                     messages=messages,
                     model=model,

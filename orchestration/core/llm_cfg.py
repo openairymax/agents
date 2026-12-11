@@ -245,6 +245,33 @@ def model_tool_rounds(model: str) -> int:
         return 0
 
 
+def _window_value(raw: str) -> int:
+    """解析 ``context_window`` 标量，支持 ``8k`` / ``128000`` / ``1m`` 后缀。"""
+    text = (raw or "").strip().lower()
+    if not text:
+        return 0
+    mult = 1
+    if text.endswith("k"):
+        mult, text = 1024, text[:-1]
+    elif text.endswith("m"):
+        mult, text = 1024 * 1024, text[:-1]
+    try:
+        value = int(float(text) * mult)
+    except ValueError:
+        return 0
+    return value if value > 0 else 0
+
+
+def model_context_window(model: str) -> int:
+    """model.yaml 中该模型条目声明的上下文窗口（0 = 未声明/非法）。
+
+    执行体侧的策略消费点：由 :mod:`orchestration.core.ctx_budget`
+    换算成提示预算，窗口未知时返回 0 表示不做裁剪。
+    """
+    entry = _entry_by_model_id(model) if model else None
+    return _window_value((entry or {}).get("context_window") or "")
+
+
 def _yaml_top_scalar(key: str) -> str:
     """读取 model.yaml 顶层无缩进标量（如 ``default_model:``）。"""
     for path in _model_yaml_candidates():
