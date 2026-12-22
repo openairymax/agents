@@ -8,8 +8,8 @@
     cd airymaxhub/ecosystem/agents
     python3 examples/run_pm.py
 
-无需任何配置即可跑通 (Mock 模式自动启用)。
-设置 OPENAI_API_KEY (及可选 OPENAI_BASE_URL) 即切真实 LLM。
+设置 OPENAI_API_KEY (及可选 OPENAI_BASE_URL) 调用真实 LLM；
+无凭据时需显式 AIRY_LLM_ALLOW_MOCK=1 才走离线 Mock 模式。
 
 agentrt 接入（可选）：
 - 默认不注入 SyscallProxy（纯 Python LLM 模式，向后兼容）

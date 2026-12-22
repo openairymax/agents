@@ -63,10 +63,10 @@ echo -e "${GREEN}Running Single-Agent End-to-End Demo${NC}"
 echo -e "${GREEN}======================================${NC}"
 echo ""
 
-# 默认演示：单 Agent 端到端（Mock 模式自动启用，无 Key 亦可运行）。
-# 历史版本的 "Architect Agent Demo"（orchestration.agents.architect.agent）模块
-# 已随架构演进移除，此处指向真实可运行的 examples 入口。
-DEMO_SCRIPT="$SCRIPT_DIR/../examples/minimal/01_single_agent.py"
+# 默认演示：单 Agent 端到端；无 key 时需显式 AIRY_LLM_ALLOW_MOCK=1 走离线 Mock。
+# 历史版本的 "Architect Agent Demo"（orchestration.agents.architect.agent）与
+# examples/minimal/ 目录均已移除，此处指向真实存在的 examples/run_pm.py。
+DEMO_SCRIPT="$SCRIPT_DIR/../examples/run_pm.py"
 if [ -f "$DEMO_SCRIPT" ]; then
     python "$DEMO_SCRIPT"
 else

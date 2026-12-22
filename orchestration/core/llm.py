@@ -5,8 +5,8 @@ OpenAI Chat Completions 兼容协议 (https://platform.openai.com/docs/api-refer
 与 ``core/agent.py`` / ``core/tool.py`` 并列，作为 Agent 执行体的 LLM 调用基础设施。
 
 - :class:`LLMClient`     — 真实异步客户端 (aiohttp)，支持 function calling
-- :class:`MockLLMClient`  — 离线确定性 mock，无需 API key 即可跑通
-- :func:`make_llm_client` — 环境感知工厂
+- :class:`MockLLMClient`  — 离线确定性 mock，仅 force_mock 或 ``AIRY_LLM_ALLOW_MOCK=1`` 启用
+- :func:`make_llm_client` — 环境感知工厂（无凭据默认报错，拒绝静默 mock）
 
 统一客户端设计（对齐 LiteLLM / Claude Code / AtomCode 的 OpenAI 兼容模式）：
 - 单一协议：所有厂商一律走 OpenAI Chat Completions 格式

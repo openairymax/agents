@@ -30,7 +30,8 @@ pub struct CodingAgent {
 }
 
 impl CodingAgent {
-    /// 使用默认 LLM 客户端（环境感知：`$OPENAI_API_KEY` → 真实，否则 mock）。
+    /// 使用默认 LLM 客户端（环境感知：`$OPENAI_API_KEY` → 真实；无凭据则
+    /// 报错，仅 `AIRY_LLM_ALLOW_MOCK=1` 时回落 mock）。
     /// 决策 D（2026-08-09）：执行体主推理默认 t1-p（worker 层）——优先读
     /// `$AIRY_MODEL_T1P`，未设置回落既有默认模型。
     pub fn new(contract_path: PathBuf) -> Self {

@@ -5,11 +5,17 @@ Airymax 内置 Agent 执行体集合 — 11 个开箱即用、遵循
 的智能体，覆盖软件交付全链路。Python 实现位于 `airymax_agents/`，
 Rust 实现位于 `airymax_agents_rs/`（当前为 `coding` 角色）。
 
+> **双实现边界**：`airymax_agents/` 是 11 个角色的完整主实现；
+> `airymax_agents_rs/` 是 `coding` 单角色的 Rust 试点实现，用于验证
+> 跨语言契约与 FFI 链接，并非 Python 实现的替代或全量移植。两者共享
+> `shared/contracts/agent.schema.json` 与能力定义，仅 `language`、
+> `agent_id` 后缀与默认模型按实现不同；修改共享字段须两边同步。
+
 ## 设计原则
 
 - **契约驱动**：每个 Agent 遵循 [`shared/contracts/agent.schema.json`](shared/contracts/agent.schema.json) 契约规范 v1.0.0（schema_version / agent_id / role / capabilities / models / required_permissions / cost_profile / trust_metrics），`contract.json` 是 Agent 与运行时之间的唯一可信接口
 - **零样板**：`AirymaxAgent` 基类通过 `__module__` 自动定位子类源文件目录，自动装配契约与提示词，子类只需声明 `ROLE`
-- **可独立运行**：无 `OPENAI_API_KEY` 时自动启用 `MockLLMClient`（确定性响应），便于 CI 与本地开发；配置 `OPENAI_API_KEY`（及可选 `OPENAI_BASE_URL`）后切换真实 LLM
+- **显式离线模式**：配置任一厂商 key（如 `OPENAI_API_KEY`，可选 `OPENAI_BASE_URL`）即走真实 LLM；无凭据时工厂抛错而非静默回落，仅显式设置 `AIRY_LLM_ALLOW_MOCK=1` 才启用 `MockLLMClient`（确定性响应，用于 CI 与本地开发）
 - **分层清晰**：本包依赖同仓 `orchestration/`（LLMAgent、LLMClient 与 AgentContext 等核心抽象），不耦合 `manager` / `skills` / 运行时基础设施
 
 ## 包含的 Agent
@@ -93,8 +99,9 @@ cd airymaxhub/ecosystem/agents
 PYTHONPATH=. python3 examples/run_pm.py
 ```
 
-无 `OPENAI_API_KEY` 时自动启用 Mock 模式，输出确定性响应验证流程；
-设置 `OPENAI_API_KEY` (及可选 `OPENAI_BASE_URL`) 后切换真实 LLM。
+设置 `OPENAI_API_KEY`（及可选 `OPENAI_BASE_URL`）后调用真实 LLM；
+未配置凭据时需显式 `AIRY_LLM_ALLOW_MOCK=1` 才走 Mock 模式，
+否则直接报错，不会以模板文本伪装模型响应。
 
 ### 在代码中使用
 

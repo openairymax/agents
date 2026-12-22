@@ -17,4 +17,6 @@
 - 输出清晰结构：说明 → 代码块 → 注意事项
 - 不确定处显式标注假设，不臆造 API
 
-（Rust 端 LLM 驱动实现：agent-core::llm 提供 OpenAI 兼容客户端与离线 mock。）
+（Rust 端 LLM 驱动实现：agent-core::llm 提供 OpenAI 兼容客户端；无凭据时
+显式报错，仅设置 AIRY_LLM_ALLOW_MOCK=1 时启用离线 mock。本实现不含工具
+调用回路，工具使用守则仅适用于 Python 侧 Coding Agent。）

@@ -13,8 +13,9 @@
     await agent.initialize()
     result = await agent.execute("写一份待办应用 PRD", AgentContext("pm-001"))
 
-模型连接按 ``$AIRY_HOME/config/model.yaml`` 解析：本地条目免 key 直连，
-无本地条目且无任何厂商 key 时才启用 :class:`MockLLMClient`（离线兜底）。
+模型连接按 ``$AIRY_HOME/config/model.yaml`` 解析：本地条目免 key 直连；
+无凭据时工厂抛错，仅显式 ``AIRY_LLM_ALLOW_MOCK=1`` 才启用
+:class:`MockLLMClient`（离线确定性响应）。
 """
 
 from __future__ import annotations
