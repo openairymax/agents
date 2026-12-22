@@ -30,6 +30,9 @@ for _p in (_AGENTS_DIR, _ORCH_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+# 离线测试套件显式允许 mock LLM（生产默认无 key 必须报错，不静默 mock）。
+os.environ.setdefault("AIRY_LLM_ALLOW_MOCK", "1")
+
 
 # ── fixtures ─────────────────────────────────────────────
 

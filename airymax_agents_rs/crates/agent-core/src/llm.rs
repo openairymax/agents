@@ -4,8 +4,9 @@
 //!
 //! - [`LlmClient`]       — 异步 chat trait
 //! - [`OpenAiLlmClient`] — 真实客户端（OpenAI Chat Completions 兼容协议，reqwest + rustls）
-//! - [`MockLlmClient`]   — 离线确定性 mock（无 API key 亦可跑通，含 50ms 模拟延迟）
-//! - [`make_llm_client`] — 环境感知工厂（`$OPENAI_API_KEY` 存在 → 真实，否则 → mock）
+//! - [`MockLlmClient`]   — 离线确定性 mock（仅 force_mock 或 `AIRY_LLM_ALLOW_MOCK=1` 启用）
+//! - [`MissingKeyLlmClient`] — 无凭据时显式报错，不再静默回落 mock
+//! - [`make_llm_client`] — 环境感知工厂（`$OPENAI_API_KEY` 存在 → 真实，否则 → 显式错误/mock）
 //!
 //! 设计原则 (Simplicity is beauty)：行为与 `orchestration.core.llm` 严格对齐，
 //! 保证 Python / Rust 两端在基准测试中 LLM 侧开销一致，差异即框架开销。
@@ -234,11 +235,28 @@ impl LlmClient for MockLlmClient {
     }
 }
 
+/// 未配置凭据时的显式失败客户端。
+///
+/// 历史行为是在无凭据时静默回落 [`MockLlmClient`]，把模板文本伪装成模型
+/// 回答；用户与调用方都无法分辨真实推理与假成功。现在默认返回本客户端，
+/// 每次 chat 都返回明确错误，仅显式 `AIRY_LLM_ALLOW_MOCK=1` 才允许 mock。
+pub struct MissingKeyLlmClient;
+
+#[async_trait]
+impl LlmClient for MissingKeyLlmClient {
+    async fn chat(&self, _messages: &[ChatMessage], _model: &str) -> Result<LlmResponse> {
+        Err(AgentError::Llm(
+            "未配置 LLM 凭据（OPENAI_API_KEY）；离线/测试场景需显式设置 AIRY_LLM_ALLOW_MOCK=1".to_string(),
+        ))
+    }
+}
+
 /// 环境感知工厂，对齐 Python `make_llm_client`。
 ///
 /// - `force_mock`             → 始终返回 [`MockLlmClient`]
 /// - 环境变量 `OPENAI_API_KEY` 存在 → [`OpenAiLlmClient`]（真实）
-/// - 否则                        → [`MockLlmClient`]（离线）
+/// - 否则且 `AIRY_LLM_ALLOW_MOCK=1` → [`MockLlmClient`]（显式离线）
+/// - 其他                        → [`MissingKeyLlmClient`]（chat 报错，不假成功）
 pub fn make_llm_client(default_model: &str, force_mock: bool) -> Box<dyn LlmClient> {
     if force_mock {
         return Box::new(MockLlmClient::new(default_model));
@@ -247,7 +265,13 @@ pub fn make_llm_client(default_model: &str, force_mock: bool) -> Box<dyn LlmClie
     if !api_key.trim().is_empty() {
         return Box::new(OpenAiLlmClient::default());
     }
-    Box::new(MockLlmClient::new(default_model))
+    let allow_mock = std::env::var("AIRY_LLM_ALLOW_MOCK")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if allow_mock {
+        return Box::new(MockLlmClient::new(default_model));
+    }
+    Box::new(MissingKeyLlmClient)
 }
 
 #[cfg(test)]
@@ -282,6 +306,16 @@ mod tests {
             .await
             .expect("chat");
         assert!(coding.content.contains("代码实现"), "got: {}", coding.content);
+    }
+
+    #[tokio::test]
+    async fn missing_key_client_errors_explicitly() {
+        let client = MissingKeyLlmClient;
+        let err = client
+            .chat(&[ChatMessage::user("hi")], "m")
+            .await
+            .expect_err("无凭据必须报错");
+        assert!(err.to_string().contains("AIRY_LLM_ALLOW_MOCK"), "got: {err}");
     }
 
     #[test]

@@ -66,6 +66,7 @@ def _offline(monkeypatch, tmp_path):
     """
     monkeypatch.setenv("AIRY_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("AIRY_LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("AIRY_LLM_ALLOW_MOCK", "1")
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("AIRY_SUBAGENT_DEPTH", raising=False)
 

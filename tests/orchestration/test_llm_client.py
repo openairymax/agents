@@ -192,10 +192,18 @@ class TestMakeLLMClient:
         assert client.api_key == ""
 
     def test_mock_when_no_key_and_no_local(self, monkeypatch):
-        """无 key 且表中无本地条目时才回落 mock。"""
+        """显式 AIRY_LLM_ALLOW_MOCK=1 时才允许无 key 回落 mock。"""
         _disable_model_yaml(monkeypatch)
+        monkeypatch.setenv("AIRY_LLM_ALLOW_MOCK", "1")
         client = make_llm_client()
         assert isinstance(client, MockLLMClient)
+
+    def test_error_when_no_key_and_no_opt_in(self, monkeypatch):
+        """无 key、无本地条目且未显式允许 mock 时必须报错，不得假成功。"""
+        _disable_model_yaml(monkeypatch)
+        monkeypatch.delenv("AIRY_LLM_ALLOW_MOCK", raising=False)
+        with pytest.raises(RuntimeError, match="AIRY_LLM_ALLOW_MOCK"):
+            make_llm_client()
 
     def test_env_does_not_shadow_model_yaml(self, monkeypatch):
         """R3 回归：残留 AIRY_AGENT_MODEL 不遮蔽 model.yaml 默认模型，

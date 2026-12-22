@@ -339,7 +339,8 @@ def make_llm_client(
       ``$AIRY_LLM_PROVIDER`` > 探测（首个有 key 者）> deepseek
     - ``base_url`` / ``api_key``           → 显式覆盖（任选其一，其余自动解析）
     - 任一 OpenAI 兼容 key 存在            → LLMClient (真实)
-    - 否则                                  → MockLLMClient (离线)
+    - 否则                                  → 抛 RuntimeError（拒绝静默 mock）
+    - 显式 ``AIRY_LLM_ALLOW_MOCK=1``        → 无 key 时返回 MockLLMClient
 
     真实模式下解析统一走 model.yaml SSoT 单一入口：
     - ``model``   ：``default_model`` 显式参数 > model.yaml 顶层
@@ -390,18 +391,18 @@ def make_llm_client(
         return LLMClient(default_model=model, base_url=resolved_url,
                          api_key="", local=True)
 
-    # 无 key：mock，但打印一次提示 (仅首次)。
-    # 输出到 stderr：避免污染 agent_d 子进程的 stdout 行分隔 JSON 协议。
-    if not getattr(make_llm_client, "_warned", False):
-        print(
-            "[orchestration] 未检测到任何 OpenAI 兼容厂商的 API key"
-            "（deepseek/glm/qwen/moonshot/openai/...）→ 使用 MockLLMClient。"
-            "请将 key 写入 $AIRY_HOME/config/secrets.env（模板见"
-            " devtools/scripts/ops/templates/secrets.env.example）。",
-            file=sys.stderr,
-        )
-        make_llm_client._warned = True  # type: ignore[attr-defined]
-    return MockLLMClient(default_model=default_model)
+    # 无 key 且无本地端点：默认必须显式失败。静默回落 MockLLMClient 会把
+    # 模板文本伪装成模型回答，调用方与用户都无从分辨「真实推理」与「假成功」。
+    # 离线/测试场景必须显式设置 AIRY_LLM_ALLOW_MOCK=1 才允许 mock。
+    allow_mock = os.environ.get("AIRY_LLM_ALLOW_MOCK", "").strip().lower()
+    if allow_mock in ("1", "true", "yes"):
+        return MockLLMClient(default_model=default_model)
+    raise RuntimeError(
+        "未配置任何 OpenAI 兼容 LLM 凭据（deepseek/glm/qwen/moonshot/openai/...）。"
+        "请将 key 写入 $AIRY_HOME/config/secrets.env（模板见"
+        " devtools/scripts/ops/templates/secrets.env.example）；"
+        "仅在离线/测试场景可设置 AIRY_LLM_ALLOW_MOCK=1 使用 MockLLMClient。"
+    )
 
 
 __all__ = [
