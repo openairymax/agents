@@ -36,6 +36,7 @@ from orchestration.core.llm import (
 # LLM 解析相关环境变量全集（用例前清除，保证 SSoT 语义确定性）
 _LLM_ENV_VARS = (
     "AIRY_HOME", "AIRY_MODEL_CONFIG", "AIRYMAXHUB_ROOT",
+    "AIRY_GATEWAY_URL",
     "AIRY_LLM_PROVIDER", "AIRY_LLM_BASE_URL", "OPENAI_BASE_URL",
     "AIRY_AGENT_MODEL", "OPENAI_MODEL",
     "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY",
@@ -325,6 +326,7 @@ class TestChatPayload:
 
     def _run_chat(self, monkeypatch, captured, **kwargs):
         monkeypatch.setitem(sys.modules, "aiohttp", _make_fake_aiohttp(captured))
+        monkeypatch.setenv("AIRY_GATEWAY_URL", "http://gw.example:2027")
         client = LLMClient(api_key="k", base_url="https://llm.example/v1")
         return asyncio.run(
             client.chat(messages=[{"role": "user", "content": "hi"}], **kwargs)
@@ -334,8 +336,24 @@ class TestChatPayload:
         captured: dict = {}
         monkeypatch.setenv("AIRY_LLM_MAX_TOKENS", "16384")
         self._run_chat(monkeypatch, captured)
-        assert captured["url"] == "https://llm.example/v1/chat/completions"
+        assert captured["url"] == "http://gw.example:2027/v1/chat/completions"
         assert captured["json"]["max_tokens"] == 16384
+
+    def test_routes_through_gateway_without_provider_key(self, monkeypatch):
+        """U-2 收敛：经网关 OpenAI 口转发，凭据不下发给本机网关。"""
+        captured: dict = {}
+        self._run_chat(monkeypatch, captured)
+        assert captured["url"] == "http://gw.example:2027/v1/chat/completions"
+        assert "Authorization" not in captured["headers"]
+
+    def test_gateway_default_from_runtime_port_file(self, monkeypatch, tmp_path):
+        _clear_llm_env(monkeypatch)
+        run = tmp_path / "run"
+        run.mkdir()
+        (run / "gateway.port").write_text("2038\n", encoding="utf-8")
+        monkeypatch.setenv("AIRY_HOME", str(tmp_path))
+        client = LLMClient(api_key="k")
+        assert client.gateway_url == "http://127.0.0.1:2038"
 
     def test_no_env_omits_max_tokens(self, monkeypatch):
         """不发送 max_tokens 时沿用厂商默认（键不得出现）。"""

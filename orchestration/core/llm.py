@@ -24,8 +24,10 @@ import asyncio
 import json
 import os
 import sys
+import uuid
 from typing import Any, Dict, List, Optional
 
+from .endpoints import GATEWAY_PORT
 from .llm_cfg import (
     OPENAI_COMPAT_PROVIDERS,
     PROVIDER_PROBE_ORDER,
@@ -49,6 +51,30 @@ from .llm_cfg import (
     resolve_provider,
     resolve_sampling,
 )
+
+
+def _resolve_gateway_url() -> str:
+    """解析 AgentRT 网关基址（LLM 调用的唯一出口）。
+
+    优先级：``$AIRY_GATEWAY_URL`` > ``$AIRY_HOME/run/gateway.port`` >
+    默认 ``http://127.0.0.1:2027``。Python 侧不再直连厂商 provider，
+    统一经网关 OpenAI 兼容口转 llm_d，凭据与路由只在运行时侧持有。
+    """
+    env_url = os.environ.get("AIRY_GATEWAY_URL", "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    home = os.environ.get("AIRY_HOME", "").strip() or \
+        os.path.join(os.path.expanduser("~"), ".airymaxrt")
+    port = GATEWAY_PORT
+    try:
+        with open(os.path.join(home, "run", "gateway.port"), "r",
+                  encoding="utf-8") as fh:
+            digits = "".join(ch for ch in fh.readline() if ch.isdigit())
+        if digits:
+            port = int(digits)
+    except OSError:
+        pass
+    return f"http://127.0.0.1:{port}"
 
 
 def _build_local(entry: Dict[str, str]) -> "LLMClient":
@@ -89,7 +115,10 @@ class LLMClient:
         self.local = local
         self.api_key = "" if local else _resolve_api_key(api_key)
         self.default_model = resolve_default_model(default_model)
+        # base_url 保留为选中模型在 model.yaml 中的上游端点（诊断与配置
+        # 解析语义）；实际传输统一走 gateway_url，避免 Python 直连厂商。
         self.base_url = resolve_base_url(base_url, model=self.default_model)
+        self.gateway_url = _resolve_gateway_url()
         self.timeout = timeout
 
     async def chat(
@@ -144,9 +173,9 @@ class LLMClient:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
 
+        # 凭据不发往本机网关：provider key 由 llm_d 侧持有并注入上游请求，
+        # Python 仅把 model 名称与消息体交给网关路由。
         headers = {"Content-Type": "application/json"}
-        if not self.local:
-            headers["Authorization"] = f"Bearer {self.api_key}"
 
         # aiohttp 懒导入：mock 模式或未装 aiohttp 时也能 import 本模块
         try:
@@ -157,7 +186,7 @@ class LLMClient:
                 "Install with: pip install aiohttp  (or use MockLLMClient)"
             ) from e
 
-        url = f"{self.base_url}/chat/completions"
+        url = f"{self.gateway_url}/v1/chat/completions"
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout)) as session:
             async with session.post(url, json=payload, headers=headers) as resp:
                 text = await resp.text()
