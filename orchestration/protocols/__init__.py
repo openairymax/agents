@@ -204,7 +204,7 @@ class ProtocolSessionManager:
                 try:
                     client = ProtocolClient(ProtocolConfig(
                         protocol_type=proto_type,
-                        endpoint=os.environ.get("AGENTRT_ENDPOINT", "http://127.0.0.1:18789"),
+                        endpoint=os.environ.get("AGENTRT_ENDPOINT", "http://127.0.0.1:2027"),
                     ))
                     if hasattr(client, 'detect_protocol'):
                         detection = await client.detect_protocol()
@@ -409,7 +409,7 @@ class ManifestHandler(ProtocolHandler):
     def __init__(self, manifest: VendorManifest, endpoint: Optional[str] = None,
                  timeout_ms: Optional[int] = None):
         self._manifest = manifest
-        self._endpoint = endpoint or os.environ.get("AGENTRT_ENDPOINT", "http://127.0.0.1:18789")
+        self._endpoint = endpoint or os.environ.get("AGENTRT_ENDPOINT", "http://127.0.0.1:2027")
         self._timeout_ms = timeout_ms or manifest.default_timeout_ms
 
     @property
