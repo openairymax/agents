@@ -112,17 +112,31 @@ fn check(rc: AiryErr) -> FfiResult<()> {
     }
 }
 
+/// 将 C 字符串指针接管为 Rust `String`，无论 UTF-8 转换是否成功都调用释放函数。
+///
+/// # Safety
+/// `ptr` 必须是 `free_fn` 管理的堆分配 C 字符串。
+unsafe fn take_c_string_with(
+    ptr: *mut c_char,
+    free_fn: unsafe extern "C" fn(*mut c_void),
+) -> FfiResult<String> {
+    if ptr.is_null() {
+        return Err(SyscallError::NullPointer);
+    }
+    let result = CStr::from_ptr(ptr)
+        .to_str()
+        .map(str::to_owned)
+        .map_err(SyscallError::from);
+    free_fn(ptr as *mut c_void);
+    result
+}
+
 /// 将 C 字符串指针接管为 Rust `String`，并经 `airy_sys_free` 释放。
 ///
 /// # Safety
 /// `ptr` 必须是 `airy_sys_*` 返回的、由 `airy_sys_free` 管理的堆分配 C 字符串。
 unsafe fn take_c_string(ptr: *mut c_char) -> FfiResult<String> {
-    if ptr.is_null() {
-        return Err(SyscallError::NullPointer);
-    }
-    let s = CStr::from_ptr(ptr).to_str()?.to_owned();
-    airy_sys_free(ptr as *mut c_void);
-    Ok(s)
+    take_c_string_with(ptr, airy_sys_free)
 }
 
 /// 写入记忆记录，返回 record_id。
@@ -177,14 +191,30 @@ pub fn memory_search(query: &str, limit: u32) -> FfiResult<Vec<(String, f32)>> {
     check(rc)?;
 
     let mut out = Vec::with_capacity(out_count);
-    for i in 0..out_count {
-        unsafe {
-            let id_ptr = *out_ids.add(i);
-            if !id_ptr.is_null() {
-                let id = CStr::from_ptr(id_ptr).to_str()?.to_owned();
-                airy_sys_free(id_ptr as *mut c_void);
-                let score = *out_scores.add(i);
-                out.push((id, score));
+    let mut first_err = None;
+    if !out_ids.is_null() {
+        for i in 0..out_count {
+            unsafe {
+                let id_ptr = *out_ids.add(i);
+                if id_ptr.is_null() {
+                    continue;
+                }
+                let parsed = take_c_string(id_ptr);
+                match parsed {
+                    Ok(id) => {
+                        let score = if out_scores.is_null() {
+                            0.0
+                        } else {
+                            *out_scores.add(i)
+                        };
+                        out.push((id, score));
+                    }
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
+                }
             }
         }
     }
@@ -193,6 +223,9 @@ pub fn memory_search(query: &str, limit: u32) -> FfiResult<Vec<(String, f32)>> {
     }
     if !out_scores.is_null() {
         unsafe { airy_sys_free(out_scores as *mut c_void) };
+    }
+    if let Some(e) = first_err {
+        return Err(e);
     }
     Ok(out)
 }
@@ -245,18 +278,30 @@ pub fn agent_list() -> FfiResult<Vec<String>> {
     check(rc)?;
 
     let mut out = Vec::with_capacity(out_count);
-    for i in 0..out_count {
-        unsafe {
-            let id_ptr = *out_ids.add(i);
-            if !id_ptr.is_null() {
-                let id = CStr::from_ptr(id_ptr).to_str()?.to_owned();
-                airy_sys_free(id_ptr as *mut c_void);
-                out.push(id);
+    let mut first_err = None;
+    if !out_ids.is_null() {
+        for i in 0..out_count {
+            unsafe {
+                let id_ptr = *out_ids.add(i);
+                if id_ptr.is_null() {
+                    continue;
+                }
+                match take_c_string(id_ptr) {
+                    Ok(id) => out.push(id),
+                    Err(e) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
+                }
             }
         }
     }
     if !out_ids.is_null() {
         unsafe { airy_sys_free(out_ids as *mut c_void) };
+    }
+    if let Some(e) = first_err {
+        return Err(e);
     }
     Ok(out)
 }
@@ -273,5 +318,27 @@ mod tests {
         assert_eq!(AIRY_ERR_OUT_OF_MEMORY, 3001);
         assert_eq!(AIRY_ERR_NOT_FOUND, 4004);
         assert_eq!(AIRY_ERR_STATE_ERROR, 4005);
+    }
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static FREE_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn counting_free(p: *mut c_void) {
+        FREE_CALLS.fetch_add(1, Ordering::SeqCst);
+        libc::free(p);
+    }
+
+    #[test]
+    fn invalid_utf8_frees_c_string() {
+        let raw = unsafe { libc::malloc(2) as *mut u8 };
+        assert!(!raw.is_null());
+        unsafe {
+            *raw = 0xff;
+            *raw.add(1) = 0;
+        }
+        let before = FREE_CALLS.load(Ordering::SeqCst);
+        let result = unsafe { take_c_string_with(raw as *mut c_char, counting_free) };
+        assert!(matches!(result, Err(SyscallError::Utf8(_))));
+        assert_eq!(FREE_CALLS.load(Ordering::SeqCst), before + 1);
     }
 }
