@@ -348,6 +348,11 @@ class SubagentManager:
     def _exit_error(self, record: dict, prefix: str) -> str:
         proc = record["proc"]
         code = proc.poll() if proc is not None else None
+        if proc is not None and code is None:
+            try:
+                code = proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                code = proc.poll()
         tail = " | ".join(record["stderr"][-5:])
         message = f"{prefix} (exit_code={code})"
         return f"{message}: {tail}" if tail else message
